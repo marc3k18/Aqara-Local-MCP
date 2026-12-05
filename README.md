@@ -99,6 +99,8 @@ set -a; . ./.env; set +a
   {"name": "Hub M3", "host": "192.168.1.20", "port": 43280, "connected": true, "lan_topology": 11}
  ],
  "devices": 181,
+ "cloud_only_devices": 44,
+ "account_devices": 225,
  "seed": "running",
  "writes": "disabled (read-only)"
 }
@@ -185,11 +187,11 @@ In HTTP mode the server connects to the hubs at startup and keeps collecting eve
 | Tool | What it does |
 |---|---|
 | `aqara_status` | Hubs (connected, LANLink port, seconds since last report), startup progress, write mode |
-| `aqara_list_devices` | Devices with name, room, model, DID, online state, parent hub. Filter by name or room. |
+| `aqara_list_devices` | Devices with name, room, model, DID, online state, parent hub, `access` and `kind`. Filter by name or room. `only_lan=false` lists the whole account, including entries LANLink cannot reach (groups, Matter devices, IR remotes, virtual sensors): they show `access: "cloud only"` and are listed for reference only, never read or written. |
 | `aqara_get_device` | One device's values with names, units, writable flag, source (`lan` or `cloud`) and age. `refresh=true` reads fresh values. |
 | `aqara_recent_events` | Latest changes pushed by the hubs, newest first, optionally for one device |
 | `aqara_set_value` | Writes one value (by path, trait code such as `OnOff`, or name). Refused unless writes are enabled. |
-| `aqara_refresh_inventory` | Reloads the device list from the account |
+| `aqara_refresh_inventory` | Reloads the device list from the account and reports LANLink and cloud-only counts |
 
 Example prompts: *"Is anyone in the bathroom?"*, *"What changed in the last ten minutes?"*, *"How much power is the network rack plug drawing?"*, *"Turn off the kitchen ceiling light"* (needs writes enabled).
 

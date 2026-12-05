@@ -103,6 +103,9 @@ class AqaraLocal:
         self._user_id = ""
         self._token = ""
         self.devices: dict[str, DeviceInfo] = {}
+        # Account entries that LANLink cannot reach (groups, Matter, IR, virtual).
+        # Listed for reference only: never read or written through the hubs.
+        self.cloud_only: dict[str, DeviceInfo] = {}
         self.hubs: dict[str, _Coordinator] = {}
         self.hub_ports: dict[str, int] = {}
         self.events: collections.deque[dict[str, Any]] = collections.deque(maxlen=1000)
@@ -212,12 +215,9 @@ class AqaraLocal:
         assert self._cloud is not None
         raw = await self._cloud_call(self._cloud.query_device_list)
         seen = set()
+        cloud_only: dict[str, DeviceInfo] = {}
         for d in raw:
             did = d.get("did", "")
-            if not did.startswith("lumi"):
-                continue  # Matter bridges, groups, third-party: not LANLink
-            seen.add(did)
-            info = self.devices.get(did)
             fields = dict(
                 name=d.get("deviceName") or d.get("originalName") or did,
                 model=d.get("model", ""),
@@ -227,6 +227,13 @@ class AqaraLocal:
                 online=d.get("state") == 1,
                 firmware=d.get("firmwareVersion", ""),
             )
+            if not did.startswith("lumi"):
+                # Matter, groups, IR remotes, virtual and third-party entries:
+                # not reachable through LANLink, kept apart for listing only.
+                cloud_only[did] = DeviceInfo(did=did, **fields)
+                continue
+            seen.add(did)
+            info = self.devices.get(did)
             if info is None:
                 self.devices[did] = DeviceInfo(did=did, **fields)
             else:
@@ -235,6 +242,7 @@ class AqaraLocal:
         for did in list(self.devices):
             if did not in seen:
                 del self.devices[did]
+        self.cloud_only = cloud_only
         self.inventory_time = time.time()
         return len(self.devices)
 
@@ -399,6 +407,22 @@ class AqaraLocal:
                     count += 1
         return count
 
+    @staticmethod
+    def cloud_only_kind(did: str, model: str) -> str:
+        """Short label for an account entry that LANLink cannot reach."""
+        model = model.lower()
+        if did.startswith("group") or model.startswith("app.group"):
+            return "group"
+        if did.startswith("matt") or ".matter." in model:
+            return "matter"
+        if did.startswith("ir.") or "virtual.ir" in model:
+            return "ir remote"
+        if did.startswith("virtu"):
+            return "virtual"
+        if "speaker" in model:
+            return "speaker"
+        return "other"
+
     def _lan_devices(self) -> list[DeviceInfo]:
         hubs = set(self.hubs)
         return [d for d in self.devices.values() if d.parent in hubs or d.did in hubs or d.parent == ""]
@@ -540,6 +564,8 @@ class AqaraLocal:
             ],
             "devices": len(self.devices),
             "lan_devices": len(self._lan_devices()),
+            "cloud_only_devices": len(self.cloud_only),
+            "account_devices": len(self.devices) + len(self.cloud_only),
             "seed": self.seed_status,
             "events_buffered": len(self.events),
             "writes": "enabled" if self.s.allow_write else "disabled (read-only)",

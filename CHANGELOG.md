@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (2026-12-05)
+
+- `aqara_list_devices` with `only_lan=false` now lists the whole Aqara account. Entries that LANLink cannot reach (groups, Matter devices, IR remotes, virtual sensors, speakers) were dropped before; they are now kept apart and shown with `access: "cloud only"` and a `kind`. They are listed only, never read or written.
+- Every row has `access` (`lan` or `cloud only`) and `kind`.
+- `aqara_status` adds `cloud_only_devices` and `account_devices`.
+- `aqara_refresh_inventory` reports the LANLink and cloud-only counts.
+
 ## 0.1.0 (2026-12-05)
 
 First release.

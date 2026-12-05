@@ -83,21 +83,28 @@ async def aqara_list_devices(search: str = "", room: str = "", only_lan: bool = 
 
     search: part of the name (case-insensitive). room: part of the room name.
     only_lan: True keeps the devices reachable through the connected hubs.
+    False lists the whole account, including groups, Matter, IR remotes and
+    virtual entries (access "cloud only": listed, never read or written).
     """
     if err := await _ready():
         return err
     devices = service._lan_devices() if only_lan else list(service.devices.values())  # noqa: SLF001
+    if not only_lan:
+        devices += list(service.cloud_only.values())
     rows = []
     for d in sorted(devices, key=lambda x: (x.room, x.name)):
         if search and search.lower() not in d.name.lower():
             continue
         if room and room.lower() not in d.room.lower():
             continue
+        cloud_only = d.did in service.cloud_only
         rows.append({
             "name": d.name, "room": d.room, "did": d.did, "model": d.model,
             "type": ", ".join(d.categories), "online": d.online,
             "parent": service.devices[d.parent].name if d.parent in service.devices else (d.parent or "standalone"),
             "values": len(d.traits), "sensitive": d.sensitive,
+            "access": "cloud only" if cloud_only else "lan",
+            "kind": service.cloud_only_kind(d.did, d.model) if cloud_only else "lanlink",
         })
     return _out({"count": len(rows), "devices": rows})
 
@@ -209,7 +216,11 @@ async def aqara_refresh_inventory() -> str:
     if err := await _ready():
         return err
     count = await service.refresh_inventory()
-    return f"{count} Aqara devices in the account."
+    other = len(service.cloud_only)
+    return (
+        f"{count + other} Aqara devices in the account: {count} LANLink, "
+        f"{other} cloud only (groups, Matter, IR remotes, virtual)."
+    )
 
 
 def _configure_logging(level: str) -> None:
