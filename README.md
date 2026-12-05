@@ -1,162 +1,262 @@
 # Aqara Local MCP
 
-Serveur MCP (Model Context Protocol) qui parle **en local** aux hubs Aqara (Hub M3 et autres hubs compatibles LANLink) pour qu'un assistant comme Claude puisse lire l'état de vos appareils Aqara, suivre les événements en direct et, si vous l'autorisez, envoyer des commandes.
+An [MCP](https://modelcontextprotocol.io) server that talks to Aqara hubs **over your local network** using the LANLink protocol, so an AI assistant (Claude Desktop, Claude Code, or any MCP client) can read your Aqara devices, follow live events and, if you allow it, send commands.
 
-*English version below.*
+> **Based on [Aqara LANLink](https://github.com/absent42/Aqara-LANLink) by Dan Gibson ([absent42](https://github.com/absent42)).**
+> The hard part, reverse engineering the LANLink protocol (encrypted tunnel, key exchange, message format, discovery) and building the device catalogue, is his work, published under the MIT license as a Home Assistant integration. This project takes that protocol code and catalogue out of Home Assistant and serves them as an MCP server. If you find this useful, go star the original project. [NOTICE.md](NOTICE.md) lists exactly what was copied and what was changed.
 
-> **Ce projet est une copie adaptée d'[Aqara LANLink](https://github.com/absent42/Aqara-LANLink), de Dan Gibson ([absent42](https://github.com/absent42)).**
-> Tout le travail difficile, c'est-à-dire la rétro-ingénierie du protocole LANLink (tunnel chiffré, échange de clés, messages, découverte) et le catalogue des appareils, vient de son intégration Home Assistant, publiée sous licence MIT. Ici, on a repris son code de protocole (dossier `src/aqara_local_mcp/lanlink/`) et son catalogue d'appareils, puis on les a sortis de Home Assistant pour les servir sous forme de MCP. Si ce projet vous est utile, allez donner une étoile au sien. Le détail de ce qui a été repris et modifié est dans [NOTICE.md](NOTICE.md).
+Not affiliated with or endorsed by Aqara. The protocol was reverse engineered: a hub firmware update may break it without warning.
 
-Aqara n'appuie pas ce projet et n'y est pas associé. Le protocole a été trouvé par rétro-ingénierie : une mise à jour du firmware des hubs peut le briser sans avertissement.
+## Contents
 
-## Ce que ça fait
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Connecting an MCP client](#connecting-an-mcp-client)
+- [Tools](#tools)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Limitations](#limitations)
+- [Development](#development)
+- [Credits and license](#credits-and-license)
 
-- Ouvre une session LANLink chiffrée avec chacun de vos hubs, sur votre réseau local.
-- Reçoit en direct (push) chaque changement : mouvement, ouverture, puissance, température, lumière allumée, etc.
-- Donne les noms lisibles des valeurs grâce au catalogue d'environ 380 modèles hérité d'Aqara LANLink.
-- Envoie des commandes aux appareils par le hub, en local, **seulement si vous l'activez**.
+## How it works
 
-### Ce qui passe encore par le nuage Aqara
+```
+ MCP client (Claude...)
+        |  stdio, or HTTP + bearer token
+        v
+ aqara-local-mcp  ----------------------------->  Aqara cloud
+        |          login, device list,               (once at startup,
+        |          initial values, push subscribe     then on demand)
+        |
+        |  LANLink: encrypted TCP session (ECDH + AES-128)
+        v
+ Aqara hub (M3...)  <---- Zigbee / Thread / Wi-Fi ---->  your devices
+```
 
-Il faut être honnête là-dessus :
+1. **Login.** The server logs in to your Aqara account once and caches the session token (file mode 600). LANLink needs this token for the hub to accept the session.
+2. **Inventory.** It downloads your device list (names, rooms, models, parent hub) from the Aqara cloud.
+3. **Local session.** It opens an encrypted LANLink session with each hub you configured. Hubs in a cluster (for example two M3) relay each other's devices.
+4. **Initial values and push.** It reads the current values of every device through the same cloud call the Aqara app uses. That call also arms the hub's push subscription. The hub forgets subscriptions when a connection drops, so they are armed again on every reconnect.
+5. **Live events.** From then on, every change (motion, door, power, temperature, a light turning on...) arrives **locally** as a push report from the hub and updates the in-memory state.
+6. **Commands.** Writes are sent **locally** to the hub, which forwards them to the device. They are disabled unless you turn them on.
 
-| Étape | Où |
+| Step | Where |
 |---|---|
-| Connexion au compte (jeton de session, une fois puis mis en cache) | Nuage Aqara |
-| Liste des appareils (noms, pièces, modèles) | Nuage Aqara |
-| Valeurs de départ et armement des abonnements push | Nuage Aqara (même appel que l'appli) |
-| Événements en direct | **Local** (LANLink) |
-| Commandes | **Local** (LANLink) |
+| Account login (then cached) | Aqara cloud |
+| Device list (names, rooms, models) | Aqara cloud |
+| Initial values and push subscription | Aqara cloud |
+| Live events | **Local (LANLink)** |
+| Commands | **Local (LANLink)** |
 
-Les lectures directes d'un sous-appareil Zigbee par LANLink ne répondent pas sur le firmware actuel des M3 : c'est pour ça que les valeurs de départ viennent du nuage, puis tout le reste arrive en local.
+Why not read everything locally? On current M3 firmware, direct LANLink reads of Zigbee sub-devices time out. Push reports and writes work locally, so the cloud is only used to bootstrap.
 
-## Outils MCP
+**Finding the hub.** The LANLink port changes every time the hub reboots. The server finds it by mDNS (`_aqara-setup._tcp`). If the hub is on another VLAN and mDNS does not cross over, it scans the hub's TCP ports and keeps the one that accepts a LANLink handshake. The last known port is cached, so restarts are instant.
 
-| Outil | Rôle |
-|---|---|
-| `aqara_status` | État des hubs (connecté, port LANLink, dernier événement), chargement, mode écriture |
-| `aqara_list_devices` | Liste des appareils (recherche par nom ou par pièce) |
-| `aqara_get_device` | Valeurs d'un appareil avec noms, unités, source (`lan` ou `cloud`) et si elles sont modifiables |
-| `aqara_recent_events` | Derniers changements reçus en direct |
-| `aqara_set_value` | Écrit une valeur (refusé tant que l'écriture n'est pas activée) |
-| `aqara_refresh_inventory` | Recharge la liste des appareils du compte |
+**Names.** Device values are addressed by numeric paths such as `2.132.32920`. The catalogue inherited from Aqara LANLink (about 380 models) turns them into readable names (`On off`, `Current power`), units, allowed values and whether they are writable.
 
-## Sécurité
+## Requirements
 
-La sécurité est intégrée et active par défaut. Le détail est dans [SECURITY.md](SECURITY.md).
+- Python 3.11 or newer (Linux, macOS or Windows).
+- An Aqara hub with **LAN control** enabled. Tested with two Hub M3 (firmware 4.5.90_0011). Other `lumi1.` hubs may work but are not tested.
+- The Aqara account that owns the hub, and its region.
+- Network access from the machine running the server to the hub (any TCP port; the hub uses a random high port).
 
-- **Mode stdio par défaut** : aucun port réseau n'est ouvert.
-- **Mode HTTP verrouillé** : jeton Bearer obligatoire (le serveur refuse de démarrer sans), écoute sur `127.0.0.1` par défaut, liste d'IP permises en option, vérification des en-têtes Host et Origin contre le DNS rebinding.
-- **Lecture seule par défaut** : `AQARA_ALLOW_WRITE=true` pour permettre les commandes.
-- **Appareils sensibles à part** : serrures, vannes d'eau, hubs, caméras, portes de garage, rideaux et stations de sécurité demandent en plus `AQARA_ALLOW_SENSITIVE=true`.
-- **Liste blanche en option** : `AQARA_WRITE_ALLOWLIST` limite les écritures à certains appareils.
-- **Journal d'audit** : chaque écriture est notée (heure, appareil, valeur, hub).
-- **Secrets masqués** : le mot de passe, le jeton Aqara et le jeton HTTP sont masqués dans les journaux. Le cache de session est créé avec les permissions 600.
+### Enable LAN control on the hub
+
+In the Aqara Home app: open the hub, then its settings, and turn on **LAN control** (on the M3 you may also see **Hub cluster** if you have several hubs). Give the hub a fixed IP address in your router.
 
 ## Installation
-
-Il faut Python 3.11 ou plus, un compte Aqara (région où vos hubs sont inscrits) et un hub avec le **contrôle LAN** activé dans l'appli Aqara Home.
 
 ```bash
 git clone https://github.com/marc3k18/Aqara-Local-MCP.git
 cd Aqara-Local-MCP
 python3 -m venv .venv
 .venv/bin/pip install .
-cp .env.example .env
-chmod 600 .env
-# remplir .env (voir plus bas)
 ```
 
-### Trouver le DID et l'IP de vos hubs
+Create your configuration:
 
-- **IP** : dans votre routeur, ou dans l'appli Aqara Home (Hub, Paramètres, Informations sur le réseau). Donnez une IP fixe au hub.
-- **DID** : il commence par `lumi1.` suivi de l'adresse MAC du hub en minuscules, sans les deux-points (ex. `lumi1.54ef44xxxxxx`). Il est aussi affiché par `aqara_list_devices` (`only_lan=false`).
-- **Port** : facultatif. Le port LANLink change à chaque redémarrage du hub. Le serveur le trouve tout seul par mDNS, et sinon (hub sur un autre VLAN) en balayant les ports du hub puis en testant la poignée de main LANLink. Le dernier port connu est gardé en cache.
+```bash
+cp .env.example .env
+chmod 600 .env
+```
 
-### Vérifier
+Edit `.env` (see [Configuration](#configuration)), then check that everything connects:
 
 ```bash
 set -a; . ./.env; set +a
 .venv/bin/aqara-local-mcp --check
 ```
 
-### Brancher sur Claude Desktop ou Claude Code (stdio)
+`--check` logs in, connects to the hubs and prints a status like this:
+
+```json
+{
+ "hubs": [
+  {"name": "Hub M3", "host": "192.168.1.20", "port": 43280, "connected": true, "lan_topology": 11}
+ ],
+ "devices": 181,
+ "seed": "running",
+ "writes": "disabled (read-only)"
+}
+```
+
+### Finding your hub's DID
+
+The DID is `lumi1.` followed by the hub's MAC address in lowercase without separators, for example MAC `54:EF:44:12:34:56` gives `lumi1.54ef44123456`. The MAC is in your router or in the Aqara Home app (hub settings, network information). Once the server runs, `aqara_list_devices` with `only_lan=false` also shows every hub with its DID.
+
+## Configuration
+
+All settings are environment variables. [.env.example](.env.example) has every one with comments.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AQARA_EMAIL`, `AQARA_PASSWORD` | | Aqara account (required) |
+| `AQARA_REGION` | `US` | `US`, `EU`, `CN`, `RU`, `KR`, `JP`, `AU`, `ME`, `HMT`, `AF`, `OTHER` |
+| `AQARA_HUBS` | | Comma separated `did=ip[:port]` (required). The port is optional. |
+| `AQARA_ALLOW_WRITE` | `false` | Allow commands |
+| `AQARA_ALLOW_SENSITIVE` | `false` | Also allow locks, valves, hubs, cameras, garage doors, curtains |
+| `AQARA_WRITE_ALLOWLIST` | | Only these DIDs can be written (empty: all) |
+| `AQARA_PORT_SCAN` | `true` | Scan the hub's ports when mDNS cannot find it |
+| `AQARA_STATE_DIR` | `~/.local/state/aqara-local-mcp` | Session cache, known ports, audit log |
+| `AQARA_AUDIT_LOG` | `<state dir>/audit.log` | One JSON line per write |
+| `AQARA_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`... |
+| `MCP_HTTP_HOST` / `MCP_HTTP_PORT` | `127.0.0.1` / `8790` | Listen address in HTTP mode |
+| `MCP_HTTP_TOKEN` | | Bearer token, required in HTTP mode |
+| `MCP_ALLOWED_IPS` | | Allowed client IPs or networks (empty: any) |
+| `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` | | Accepted `Host` and `Origin` headers |
+
+Example:
+
+```bash
+AQARA_EMAIL=you@example.com
+AQARA_PASSWORD=...
+AQARA_REGION=US
+AQARA_HUBS=lumi1.54ef44123456=192.168.1.20,lumi1.54ef44abcdef=192.168.1.21
+```
+
+## Connecting an MCP client
+
+### Claude Desktop (stdio)
+
+Add this to `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
     "aqara-local": {
-      "command": "/chemin/vers/Aqara-Local-MCP/.venv/bin/aqara-local-mcp",
+      "command": "/path/to/Aqara-Local-MCP/.venv/bin/aqara-local-mcp",
       "env": {
-        "AQARA_EMAIL": "vous@exemple.com",
+        "AQARA_EMAIL": "you@example.com",
         "AQARA_PASSWORD": "...",
         "AQARA_REGION": "US",
-        "AQARA_HUBS": "lumi1.54ef44xxxxxx=192.168.1.20"
+        "AQARA_HUBS": "lumi1.54ef44123456=192.168.1.20"
       }
     }
   }
 }
 ```
 
-### Mode HTTP (serveur ou passerelle MCP)
+### Claude Code (stdio)
 
 ```bash
-.venv/bin/aqara-local-mcp --generate-token   # à mettre dans MCP_HTTP_TOKEN
+claude mcp add aqara-local \
+  -e AQARA_EMAIL=you@example.com -e AQARA_PASSWORD=... \
+  -e AQARA_REGION=US -e AQARA_HUBS=lumi1.54ef44123456=192.168.1.20 \
+  -- /path/to/Aqara-Local-MCP/.venv/bin/aqara-local-mcp
+```
+
+### HTTP (server, gateway or several clients)
+
+```bash
+.venv/bin/aqara-local-mcp --generate-token     # put it in MCP_HTTP_TOKEN
 .venv/bin/aqara-local-mcp --transport http
 ```
 
-Le client doit envoyer `Authorization: Bearer <jeton>` à `http://<hôte>:<port>/mcp`. Pour un accès hors de la machine, mettez `MCP_HTTP_HOST` sur l'IP du serveur, limitez `MCP_ALLOWED_IPS` à votre passerelle, et ajoutez TLS ou OAuth avec un proxy devant (Caddy, Cloudflare Access, MetaMCP). Un exemple de service systemd est dans [deploy/](deploy/).
+Clients connect to `http://<host>:<port>/mcp` with the header `Authorization: Bearer <token>`. To accept connections from other machines, set `MCP_HTTP_HOST` to the server's IP, restrict `MCP_ALLOWED_IPS`, and put a reverse proxy in front for TLS (Caddy, nginx, Cloudflare Access, an MCP gateway...). A hardened systemd unit is in [deploy/aqara-local-mcp.service](deploy/aqara-local-mcp.service).
 
-## Configuration
+In HTTP mode the server connects to the hubs at startup and keeps collecting events between requests. In stdio mode it does the same for as long as the client keeps it running.
 
-Toutes les variables sont décrites dans [.env.example](.env.example).
+## Tools
 
-| Variable | Défaut | Rôle |
-|---|---|---|
-| `AQARA_EMAIL`, `AQARA_PASSWORD` | | Compte Aqara (obligatoire) |
-| `AQARA_REGION` | `US` | `US`, `EU`, `CN`, `RU`, `KR`, `JP`, `AU`, `ME`, `HMT`, `AF`, `OTHER` |
-| `AQARA_HUBS` | | `did=ip[:port]`, séparés par des virgules (obligatoire) |
-| `AQARA_ALLOW_WRITE` | `false` | Permet les commandes |
-| `AQARA_ALLOW_SENSITIVE` | `false` | Permet aussi serrures, vannes, hubs, caméras, garages |
-| `AQARA_WRITE_ALLOWLIST` | | DID permis en écriture (vide : tous) |
-| `AQARA_PORT_SCAN` | `true` | Balayage des ports si mDNS ne trouve pas le hub |
-| `AQARA_STATE_DIR` | `~/.local/state/aqara-local-mcp` | Cache de session, ports, journal d'audit |
-| `MCP_HTTP_HOST` / `MCP_HTTP_PORT` | `127.0.0.1` / `8790` | Écoute en mode HTTP |
-| `MCP_HTTP_TOKEN` | | Jeton Bearer, obligatoire en HTTP |
-| `MCP_ALLOWED_IPS` | | IP ou réseaux permis (vide : tous) |
-| `MCP_ALLOWED_HOSTS` / `MCP_ALLOWED_ORIGINS` | | En-têtes Host et Origin acceptés |
+| Tool | What it does |
+|---|---|
+| `aqara_status` | Hubs (connected, LANLink port, seconds since last report), startup progress, write mode |
+| `aqara_list_devices` | Devices with name, room, model, DID, online state, parent hub. Filter by name or room. |
+| `aqara_get_device` | One device's values with names, units, writable flag, source (`lan` or `cloud`) and age. `refresh=true` reads fresh values. |
+| `aqara_recent_events` | Latest changes pushed by the hubs, newest first, optionally for one device |
+| `aqara_set_value` | Writes one value (by path, trait code such as `OnOff`, or name). Refused unless writes are enabled. |
+| `aqara_refresh_inventory` | Reloads the device list from the account |
 
-## Limites connues
+Example prompts: *"Is anyone in the bathroom?"*, *"What changed in the last ten minutes?"*, *"How much power is the network rack plug drawing?"*, *"Turn off the kitchen ceiling light"* (needs writes enabled).
 
-- Testé avec deux Hub M3 (firmware 4.5.90). Les autres hubs `lumi1.` peuvent fonctionner, sans garantie.
-- Les appareils Matter, les groupes et les appareils d'autres marques ne passent pas par LANLink et ne sont pas listés.
-- Les commandes à un appareil relié à un hub sans session ouverte (ex. un M2 non configuré) ne passent pas.
-- Les caméras (vidéo, PTZ) et les scènes ne sont pas reprises pour l'instant.
+## Security
 
-## Développement
+Secure by default. Details in [SECURITY.md](SECURITY.md).
+
+- **stdio by default:** no network port at all.
+- **HTTP is locked down:** a bearer token is mandatory (the server will not start without one), it listens on `127.0.0.1` by default, an IP allow list is available, and `Host` / `Origin` headers are checked against DNS rebinding.
+- **Read-only by default:** `AQARA_ALLOW_WRITE=true` to allow commands.
+- **Sensitive devices need a second switch:** locks, water valves, hubs, cameras, security stations, garage doors and curtains also require `AQARA_ALLOW_SENSITIVE=true`.
+- **Optional allow list:** `AQARA_WRITE_ALLOWLIST` limits writes to specific DIDs.
+- **Audit log:** every write is recorded (time, device, value, hub).
+- **Secrets stay secret:** the password, the Aqara token and the HTTP token are masked in logs; state files are created with mode 600.
+
+Tip: create a secondary Aqara account, share your home with it, and use that account here.
+
+## Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `LANLink port not found` | LAN control enabled in the app? Right IP and DID? Can the server reach the hub (firewall between VLANs)? Leave `AQARA_PORT_SCAN=true` if the hub is on another VLAN. |
+| `hub rejected checkin (bad user/token)` | Wrong account or region, or the hub belongs to another account. Delete `session.json` in the state dir to force a new login. |
+| Login fails with `invalid sign` or region errors | Try another `AQARA_REGION` (the one shown in the Aqara app's account settings). |
+| Values are old or `source: cloud` only | Push subscriptions are armed in the background at startup; check `aqara_status` (`seed`). Use `aqara_get_device` with `refresh=true`. |
+| A device is missing | Matter devices, groups and third party devices are not LANLink devices and are not listed. Devices behind a hub you did not configure are listed but cannot be written. |
+| Write refused | Read the message: writes disabled, sensitive device, not in the allow list, or read-only value. |
+
+Run with `AQARA_LOG_LEVEL=DEBUG` to see every frame (secrets stay masked).
+
+## Limitations
+
+- Tested only with Hub M3. Other LANLink hubs are untested.
+- Cameras (video, PTZ), scenes and automations are not exposed.
+- Values of devices missing from the catalogue are shown with their raw path (`show_unknown=true`), and are never writable by name.
+- The cloud is still needed at startup (login, device list, initial values).
+
+## Development
 
 ```bash
 .venv/bin/pip install -e . pytest
 .venv/bin/python -m pytest -q
-python3 scripts/generer_catalogue.py <Aqara-LANLink>/custom_components/aqara_lanlink/device/models src/aqara_local_mcp/data/catalogue.json <commit>
 ```
 
-## Licence
+The catalogue is generated from the Aqara LANLink models:
 
-MIT, voir [LICENSE](LICENSE). Le code du protocole et le catalogue restent © Dan Gibson (absent42), sous licence MIT.
+```bash
+python3 scripts/build_catalogue.py \
+  <Aqara-LANLink>/custom_components/aqara_lanlink/device/models \
+  src/aqara_local_mcp/data/catalogue.json <commit>
+```
 
----
+Project layout:
 
-## English
+```
+src/aqara_local_mcp/
+  lanlink/        LANLink protocol, from Aqara LANLink (absent42)
+  data/           catalogue.json, from Aqara LANLink device models
+  config.py       environment settings
+  service.py      login, hub sessions, state, events, writes
+  server.py       MCP tools and transports
+  security.py     HTTP bearer token, IP allow list, log masking
+tests/            offline tests
+deploy/           systemd unit example
+```
 
-**Aqara Local MCP** is an MCP server that talks **locally** to Aqara hubs (Hub M3 and other LANLink hubs), so an assistant such as Claude can read your Aqara devices, follow live events and, if you allow it, send commands.
+## Credits and license
 
-> **This project is an adapted copy of [Aqara LANLink](https://github.com/absent42/Aqara-LANLink) by Dan Gibson ([absent42](https://github.com/absent42)).** The LANLink protocol reverse engineering (encrypted tunnel, key exchange, messages, discovery) and the device catalogue come from his MIT-licensed Home Assistant integration. This project takes that protocol code (`src/aqara_local_mcp/lanlink/`) and catalogue out of Home Assistant and serves them as an MCP server. Please star the original project. See [NOTICE.md](NOTICE.md) for exactly what was copied and changed.
-
-Not affiliated with or endorsed by Aqara. The protocol was reverse engineered and a firmware update may break it.
-
-- **Local:** live push events and commands over the encrypted LANLink session.
-- **Cloud:** account login (token cached), device list, initial values and push subscription (same call as the Aqara app).
-- **Tools:** `aqara_status`, `aqara_list_devices`, `aqara_get_device`, `aqara_recent_events`, `aqara_set_value`, `aqara_refresh_inventory`.
-- **Security by default:** stdio transport (no port); HTTP requires a bearer token, binds to 127.0.0.1, optional IP allow-list, Host/Origin checks; read-only unless `AQARA_ALLOW_WRITE=true`; locks, valves, hubs, cameras, garage doors need `AQARA_ALLOW_SENSITIVE=true`; optional `AQARA_WRITE_ALLOWLIST`; audit log; secrets masked in logs. See [SECURITY.md](SECURITY.md).
-- **Setup:** `pip install .`, copy `.env.example` to `.env` (chmod 600), set `AQARA_EMAIL`, `AQARA_PASSWORD`, `AQARA_REGION`, `AQARA_HUBS=lumi1.<mac>=<ip>`, then run `aqara-local-mcp --check`. The LANLink port rotates on every hub reboot; it is found by mDNS or, across VLANs, by a port scan plus handshake test, and cached.
+- **Dan Gibson ([absent42](https://github.com/absent42))** for [Aqara LANLink](https://github.com/absent42/Aqara-LANLink): the LANLink protocol implementation and the device catalogue used here.
+- MIT license, see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

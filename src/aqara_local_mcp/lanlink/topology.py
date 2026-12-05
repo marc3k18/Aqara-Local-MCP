@@ -1,7 +1,7 @@
-# Ce fichier provient d Aqara LANLink par Dan Gibson (absent42), licence MIT.
+# This file comes from Aqara LANLink by Dan Gibson (absent42), MIT license.
 # Source : https://github.com/absent42/Aqara-LANLink (commit 7ddd5314019d8fde8d29d090d93165f3196c7df7)
-# custom_components/aqara_lanlink/hub/topology.py, adapté pour fonctionner sans Home Assistant.
-# Voir NOTICE.md pour le détail des modifications.
+# custom_components/aqara_lanlink/hub/topology.py, adapted to run without Home Assistant.
+# See NOTICE.md for the list of changes.
 
 """LANLink topology types and parsers.
 

@@ -1,4 +1,6 @@
-"""Génère catalogue.json à partir des data.json d'Aqara LANLink (absent42, MIT)."""
+"""Build catalogue.json from the Aqara LANLink data.json files (absent42, MIT).
+
+Usage: build_catalogue.py <models dir> <output json> <source commit>"""
 import json, sys, pathlib, collections
 src = pathlib.Path(sys.argv[1]); out = pathlib.Path(sys.argv[2]); commit = sys.argv[3]
 models = {}; by_res = collections.defaultdict(collections.Counter); keys=collections.Counter()
@@ -21,6 +23,6 @@ for f in sorted(src.glob("*/data.json")):
         if m: models[m] = entry
 generic = {r: {"trait_code": c.most_common(1)[0][0][0], "name": c.most_common(1)[0][0][1]} for r, c in by_res.items()}
 out.write_text(json.dumps({
-    "_source": f"Généré à partir de custom_components/aqara_lanlink/device/models/*/data.json, Aqara LANLink par Dan Gibson (absent42), licence MIT, commit {commit}",
+    "_source": f"Generated from custom_components/aqara_lanlink/device/models/*/data.json, Aqara LANLink par Dan Gibson (absent42), MIT license, commit {commit}",
     "models": models, "generic_by_group_resource": generic}, ensure_ascii=False, separators=(",", ":")))
-print(len(models), "modèles,", len(generic), "ressources génériques, clés vues:", keys.most_common(25))
+print(len(models), "models,", len(generic), "generic resources, keys seen:", keys.most_common(25))

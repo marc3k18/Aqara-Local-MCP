@@ -1,4 +1,4 @@
-"""Tests sans réseau : configuration, protection HTTP, garde-fous d'écriture."""
+"""Offline tests: configuration, HTTP protection, write safeguards."""
 
 import asyncio
 
@@ -22,7 +22,7 @@ def _settings(**over):
 
 
 def _device(model="lumi.plug.maus01", cats=("Plug",)):
-    return DeviceInfo(did="lumi.1", name="Prise", model=model, room="", categories=list(cats),
+    return DeviceInfo(did="lumi.1", name="Plug", model=model, room="", categories=list(cats),
                       parent="lumi1.aa", online=True, firmware="")
 
 
@@ -30,16 +30,16 @@ def test_parse_hubs():
     hubs = _parse_hubs(["lumi1.aa=192.168.1.5:4000", "lumi1.bb=192.168.1.6"])
     assert hubs[0].port == 4000 and hubs[1].port is None
     with pytest.raises(ValueError):
-        _parse_hubs(["lumi1.aa=pas-une-ip"])
+        _parse_hubs(["lumi1.aa=not-an-ip"])
 
 
-def test_ecriture_refusee_par_defaut():
+def test_writes_refused_by_default():
     svc = AqaraLocal(_settings())
     with pytest.raises(WriteRefused):
         svc.check_write(_device(), {"known": True, "writable": True})
 
 
-def test_appareil_sensible_demande_le_second_interrupteur():
+def test_sensitive_device_needs_second_switch():
     svc = AqaraLocal(_settings(allow_write=True))
     lock = _device(model="lumi.lock.aus001", cats=("Door Lock",))
     valve = _device(model="lumi.valve.agl001", cats=("Other",))
@@ -50,8 +50,8 @@ def test_appareil_sensible_demande_le_second_interrupteur():
     AqaraLocal(_settings(allow_write=True, allow_sensitive=True)).check_write(lock, {"known": True, "writable": True})
 
 
-def test_liste_blanche_et_lecture_seule():
-    svc = AqaraLocal(_settings(allow_write=True, write_allowlist=["lumi.autre"]))
+def test_allowlist_and_read_only_values():
+    svc = AqaraLocal(_settings(allow_write=True, write_allowlist=["lumi.other"]))
     with pytest.raises(WriteRefused):
         svc.check_write(_device(), {"known": True, "writable": True})
     svc = AqaraLocal(_settings(allow_write=True))
@@ -67,13 +67,13 @@ def test_catalogue():
     assert catalogue.label_value(meta, "1") == "on (1)"
 
 
-def test_masquage_des_secrets():
+def test_secrets_are_masked():
     import logging
     f = RedactingFilter("secret-pass")
-    f.add("jeton-de-session-123")
-    rec = logging.LogRecord("x", logging.INFO, "", 0, "pw=%s tok=%s", ("secret-pass", "jeton-de-session-123"), None)
+    f.add("session-token-123")
+    rec = logging.LogRecord("x", logging.INFO, "", 0, "pw=%s tok=%s", ("secret-pass", "session-token-123"), None)
     f.filter(rec)
-    assert "secret-pass" not in rec.getMessage() and "jeton" not in rec.getMessage()
+    assert "secret-pass" not in rec.getMessage() and "session-token" not in rec.getMessage()
 
 
 def _call(app, headers, client=("10.0.0.9", 1234)):
@@ -90,7 +90,7 @@ def _call(app, headers, client=("10.0.0.9", 1234)):
     return sent[0]["status"]
 
 
-def test_garde_http():
+def test_http_guard():
     async def inner(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
@@ -99,7 +99,7 @@ def test_garde_http():
     guard = GuardMiddleware(inner, token=token, allowed_ips=["10.0.0.9/32"])
     good = [(b"authorization", f"Bearer {token}".encode())]
     assert _call(guard, []) == 401
-    assert _call(guard, [(b"authorization", b"Bearer mauvais")]) == 401
+    assert _call(guard, [(b"authorization", b"Bearer wrong")]) == 401
     assert _call(guard, good) == 200
     assert _call(guard, good, client=("10.0.0.10", 1)) == 403
     with pytest.raises(ValueError):

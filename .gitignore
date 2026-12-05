@@ -1,4 +1,4 @@
-# Secrets et état : ne jamais publier
+# Secrets and state: never publish
 .env
 *.env
 !.env.example
@@ -23,6 +23,6 @@ build/
 dist/
 .pytest_cache/
 
-# Divers
+# Misc
 .DS_Store
 *.swp

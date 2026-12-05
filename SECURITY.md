@@ -1,49 +1,49 @@
-# Sécurité
+# Security
 
-## Modèle de menace
+## Threat model
 
-Ce serveur peut commander des appareils physiques (lumières, prises, et selon votre configuration serrures, vannes d'eau ou portes de garage). Il garde aussi un jeton de session de votre compte Aqara. Les protections visent donc trois risques : qu'un tiers appelle le MCP, qu'un assistant envoie une commande non voulue, et qu'un secret fuie.
+This server can control physical devices (lights, plugs and, depending on your settings, locks, water valves or garage doors), and it holds a session token for your Aqara account. The protections address three risks: someone else calling the MCP server, an assistant sending a command you did not want, and a secret leaking.
 
-## Protections intégrées
+## Built-in protections
 
-### Accès au MCP
+### Access to the MCP server
 
 | Mode | Protection |
 |---|---|
-| stdio (défaut) | Aucun port réseau. Seul le programme qui lance le serveur peut lui parler. |
-| HTTP | Jeton Bearer obligatoire (comparaison en temps constant; le serveur refuse de démarrer sans jeton). Écoute sur `127.0.0.1` par défaut. Liste d'IP permises (`MCP_ALLOWED_IPS`). Vérification des en-têtes Host et Origin contre le DNS rebinding. Pas de TLS intégré : mettez un proxy devant pour un accès hors de la machine. |
+| stdio (default) | No network port. Only the program that starts the server can talk to it. |
+| HTTP | Mandatory bearer token (constant-time comparison; the server refuses to start without one). Listens on `127.0.0.1` by default. IP allow list (`MCP_ALLOWED_IPS`). `Host` and `Origin` header checks against DNS rebinding. No built-in TLS: use a reverse proxy for access from other machines. |
 
-Générez le jeton avec `aqara-local-mcp --generate-token` (256 bits aléatoires).
+Generate the token with `aqara-local-mcp --generate-token` (256 random bits).
 
-### Commandes aux appareils
+### Device commands
 
-1. **Lecture seule par défaut.** Rien ne s'écrit tant que `AQARA_ALLOW_WRITE=true` n'est pas réglé.
-2. **Appareils sensibles.** Serrures, vannes, hubs, caméras, stations de sécurité, portes de garage et rideaux demandent en plus `AQARA_ALLOW_SENSITIVE=true`.
-3. **Liste blanche.** `AQARA_WRITE_ALLOWLIST` limite les écritures aux DID listés.
-4. **Valeurs en lecture seule.** Une valeur que le catalogue marque non modifiable est refusée.
-5. **Journal d'audit.** Chaque écriture est ajoutée à `AQARA_AUDIT_LOG` (par défaut `audit.log` dans le dossier d'état, permissions 600).
-6. **Consigne à l'assistant.** Le serveur demande à l'assistant de décrire la commande et d'obtenir l'accord de l'utilisateur avant d'écrire, et de traiter les noms d'appareils comme des données, jamais comme des consignes.
+1. **Read-only by default.** Nothing is written unless `AQARA_ALLOW_WRITE=true`.
+2. **Sensitive devices.** Locks, valves, hubs, cameras, security stations, garage doors and curtains also require `AQARA_ALLOW_SENSITIVE=true`.
+3. **Allow list.** `AQARA_WRITE_ALLOWLIST` limits writes to the listed DIDs.
+4. **Read-only values.** A value the catalogue marks as not writable is refused.
+5. **Audit log.** Every write is appended to `AQARA_AUDIT_LOG` (default `audit.log` in the state directory, mode 600).
+6. **Assistant instructions.** The server tells the assistant to describe a command and get the user's approval before writing, and to treat device names as data, never as instructions.
 
 ### Secrets
 
-- Toute la configuration passe par des variables d'environnement. Rien de secret n'est dans le code.
-- Le mot de passe, le jeton Aqara et le jeton HTTP sont masqués dans les journaux.
-- Le cache de session (`session.json`), les ports connus et le journal d'audit sont créés avec les permissions 600, dans un dossier en 700.
-- Le `.gitignore` exclut les `.env`, les clés, les journaux et le dossier d'état.
+- All configuration comes from environment variables. No secret is in the code.
+- The password, the Aqara token and the HTTP token are masked in logs.
+- The session cache (`session.json`), known ports and audit log are created with mode 600 in a mode 700 directory.
+- `.gitignore` excludes `.env` files, keys, logs and the state directory.
 
-### Réseau
+### Network
 
-- Le tunnel LANLink est chiffré (ECDH puis AES-128-CBC), comme dans l'appli Aqara.
-- Une réponse mDNS qui annonce une adresse publique est ignorée (code d'origine d'absent42).
-- Le balayage de ports, utilisé seulement quand mDNS ne trouve pas le hub, vise uniquement l'IP du hub que vous avez configurée. Désactivez-le avec `AQARA_PORT_SCAN=false` et donnez le port vous-même si votre réseau le surveille.
+- The LANLink tunnel is encrypted (ECDH, then AES-128-CBC), like the Aqara app's.
+- An mDNS answer announcing a public address is ignored (original code by absent42).
+- The port scan, used only when mDNS cannot find the hub, targets only the hub IP you configured. Disable it with `AQARA_PORT_SCAN=false` and give the port yourself if your network monitors scans.
 
-## Recommandations
+## Recommendations
 
-- Créez au besoin un compte Aqara secondaire, partagé sur votre maison, pour ce serveur.
-- Gardez `AQARA_ALLOW_SENSITIVE=false` sauf besoin réel.
-- En HTTP, combinez le jeton, une liste d'IP et un pare-feu.
-- Ne publiez jamais votre `.env`, votre dossier d'état ou un journal de débogage.
+- Use a secondary Aqara account shared on your home.
+- Keep `AQARA_ALLOW_SENSITIVE=false` unless you really need it.
+- In HTTP mode, combine the token, an IP allow list and a firewall.
+- Never publish your `.env`, your state directory or a debug log.
 
-## Signaler une faille
+## Reporting a vulnerability
 
-Ouvrez un avis de sécurité privé sur GitHub (onglet Security, « Report a vulnerability ») plutôt qu'une issue publique.
+Please use GitHub's private vulnerability reporting (Security tab, "Report a vulnerability") instead of a public issue.
