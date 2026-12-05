@@ -1,0 +1,37 @@
+# Exemple de service systemd pour le mode HTTP.
+# Copier dans /etc/systemd/system/, adapter les chemins, puis :
+#   systemctl daemon-reload && systemctl enable --now aqara-local-mcp
+[Unit]
+Description=Aqara Local MCP (HTTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aqara-mcp
+Group=aqara-mcp
+WorkingDirectory=/opt/aqara-local-mcp
+EnvironmentFile=/etc/aqara-local-mcp/aqara-local-mcp.env
+Environment=AQARA_STATE_DIR=/var/lib/aqara-local-mcp
+ExecStart=/opt/aqara-local-mcp/.venv/bin/aqara-local-mcp --transport http
+Restart=on-failure
+RestartSec=10
+
+# Durcissement
+StateDirectory=aqara-local-mcp
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

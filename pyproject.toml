@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aqara-local-mcp"
+version = "0.1.0"
+description = "Local MCP server for Aqara LANLink hubs (M3 and friends), built on Aqara LANLink by absent42"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.11"
+authors = [{ name = "marc3k18" }]
+keywords = ["aqara", "mcp", "lanlink", "home-automation", "claude"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Home Automation",
+]
+dependencies = [
+  "mcp>=2.3,<3",
+  "aiohttp>=3.9",
+  "cryptography>=42",
+  "zeroconf>=0.130",
+  "uvicorn>=0.30",
+]
+
+[project.urls]
+Homepage = "https://github.com/marc3k18/Aqara-Local-MCP"
+"Original project" = "https://github.com/absent42/Aqara-LANLink"
+
+[project.scripts]
+aqara-local-mcp = "aqara_local_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"aqara_local_mcp.data" = ["catalogue.json"]

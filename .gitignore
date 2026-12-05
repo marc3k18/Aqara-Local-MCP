@@ -1,0 +1,28 @@
+# Secrets et état : ne jamais publier
+.env
+*.env
+!.env.example
+*.pem
+*.key
+id_*
+session.json
+ports.json
+phone_id.json
+audit.log
+*.log
+etat*/
+state/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# Divers
+.DS_Store
+*.swp

@@ -1,0 +1,13 @@
+# Configuration gitleaks du projet.
+# On garde toutes les règles par défaut, avec une seule exception documentée.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = """
+Identifiants publics de l'application mobile Aqara (appid / appkey de signature
+des requêtes), déjà publiés dans Aqara LANLink (absent42) et extraits de l'appli.
+Ce ne sont pas des secrets d'utilisateur. Seul le fichier repris tel quel est exempté.
+"""
+paths = ['''src/aqara_local_mcp/lanlink/cloud_client\.py''']
